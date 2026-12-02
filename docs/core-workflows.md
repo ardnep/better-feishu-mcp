@@ -1,5 +1,18 @@
 # Core workflow expansion — 2026-11-20
 
+## Rich-text update — v0.3.0 / 2026-12-02
+
+`messages_send` and `messages_reply` now accept Markdown/native rich-text posts
+in addition to their existing text/image/file content. No new scopes or tools
+are needed. See [message examples and limits](../README.md#formatted-messages).
+
+Current validation:277 tests, five auth-harness checks and credential-free stdio
+smoke passed. A self-only message sent through the refreshed MCP was read back
+as a native `post`, with bold tags and original Markdown retained in `content_v2`.
+No colleague was contacted; native structured-post construction and reply routing
+have fixture coverage only. Actual client-side appearance awaits user inspection.
+The dated v0.2.0-era core workflow evidence below remains historical.
+
 This extends the existing v0.2.0 toolset without moving its release tag. It is
 not a claim that every audited core requirement is fully supported.
 

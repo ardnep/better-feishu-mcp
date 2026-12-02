@@ -3,18 +3,12 @@ import { AppError, requireScopes } from './core.js';
 import { openId } from './discovery-tools.js';
 import { encode as e, endpoint, type ProductivityTool } from './productivity.js';
 import { localPath } from './transfers.js';
+import { encodeMessageContent, messagePayloadSchema as payload } from './message-content.js';
 const chatId = z.string().max(128).regex(/^oc_[A-Za-z0-9_-]+$/);
 const messageId = z.string().max(128).regex(/^om_[A-Za-z0-9_-]+$/);
-const key = z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/);
-const payload = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('text'), text: z.string().min(1).max(10_000) }).strict(),
-  z.object({ type: z.literal('image'), imageKey: key }).strict(),
-  z.object({ type: z.literal('file'), fileKey: key }).strict(),
-]);
 const delivery = { content: payload, uuid: z.string().min(1).max(50).regex(/^[A-Za-z0-9_-]+$/) };
 function body(a: { content: z.infer<typeof payload>; uuid: string }) {
-  const c = a.content;
-  return { uuid: a.uuid, msg_type: c.type, content: JSON.stringify(c.type === 'text' ? { text: c.text } : c.type === 'image' ? { image_key: c.imageKey } : { file_key: c.fileKey }) };
+  return { uuid: a.uuid, ...encodeMessageContent(a.content) };
 }
 const sendScopes = ['im:message', 'im:message.send_as_user'];
 const recallSchema = z.object({ messageId, visibility: z.enum(['group', 'p2p']) }).strict();
@@ -32,8 +26,8 @@ recall.invoke = async (context, raw, signal) => {
   return recallInvoke(context, a, signal);
 };
 export const messageWriteTools: ProductivityTool[] = [
-  endpoint('messages_send', 'Send text or a native uploaded image/file as the consenting user to an explicit recipient. uuid is required: reuse only for the exact same intended delivery within the provider’s one-hour deduplication window. Never blindly retry uncertain delivery; no bot fallback.', z.object({ recipient: z.discriminatedUnion('type', [z.object({ type: z.literal('open_id'), id: openId }).strict(), z.object({ type: z.literal('chat_id'), id: chatId }).strict()]), ...delivery }).strict(), sendScopes, 'POST', a => ({ path: '/im/v1/messages', query: { receive_id_type: a.recipient.type }, body: { receive_id: a.recipient.id, ...body(a) }, lock: `send-${a.recipient.id}` })),
-  endpoint('messages_reply', 'Reply as the consenting user to an explicit message, optionally in a thread. Required uuid deduplicates one exact reply for one hour. No bot fallback.', z.object({ messageId, ...delivery, replyInThread: z.boolean().default(false) }).strict(), sendScopes, 'POST', a => ({ path: `/im/v1/messages/${e(a.messageId)}/reply`, body: { ...body(a), reply_in_thread: a.replyInThread }, lock: a.messageId })),
+  endpoint('messages_send', 'Send text, uploaded image/file, Markdown or native rich text as the consenting user to an explicit recipient. Use content.type="markdown" for headings, bold, lists and GFM tables, rendered as a native post (some styles require a current Feishu client). Use "post" for typed paragraphs/text styles/HTTP(S) links/uploaded images. Rich text: 30000 serialized UTF-8 bytes. Include only explicitly requested mentions/links/content. uuid is required: reuse only for the exact same intended delivery within the provider’s one-hour deduplication window. Never blindly retry uncertain delivery; no bot fallback.', z.object({ recipient: z.discriminatedUnion('type', [z.object({ type: z.literal('open_id'), id: openId }).strict(), z.object({ type: z.literal('chat_id'), id: chatId }).strict()]), ...delivery }).strict(), sendScopes, 'POST', a => ({ path: '/im/v1/messages', query: { receive_id_type: a.recipient.type }, body: { receive_id: a.recipient.id, ...body(a) }, lock: `send-${a.recipient.id}` })),
+  endpoint('messages_reply', 'Reply as the consenting user to an explicit message, optionally in a thread. Supports the same text/image/file/Markdown/native post content as messages_send; rich text is limited to 30000 serialized UTF-8 bytes. Required uuid deduplicates one exact reply for one hour. No bot fallback.', z.object({ messageId, ...delivery, replyInThread: z.boolean().default(false) }).strict(), sendScopes, 'POST', a => ({ path: `/im/v1/messages/${e(a.messageId)}/reply`, body: { ...body(a), reply_in_thread: a.replyInThread }, lock: a.messageId })),
   recall,
   endpoint('messages_upload_image', 'Upload a local image for native chat sending; does not send it. Returns image_key, not a Drive token. Canonical regular files only; local upload safety limit is 5 MB.', z.object({ path: localPath }).strict(), ['im:resource'], 'POST', a => ({ path: '/im/v1/images', upload: { path: a.path, fields: { image_type: 'message' }, fileField: 'image' }, lock: 'im-upload-image' })),
   endpoint('messages_upload_file', 'Upload a local file for native chat sending; does not send it. Returns file_key, not a Drive token. Canonical regular files only; local upload safety limit is 5 MB.', z.object({ path: localPath, fileName: z.string().min(1).max(255), fileType: z.enum(['pdf', 'doc', 'xls', 'ppt', 'stream']).default('stream') }).strict(), ['im:resource'], 'POST', a => ({ path: '/im/v1/files', upload: { path: a.path, fields: { file_type: a.fileType, file_name: a.fileName } }, lock: 'im-upload-file' })),

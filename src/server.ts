@@ -11,7 +11,7 @@ import { addBoardSchema, Boards, readBoardSchema } from './boards.js';
 import { Cursors } from './services.js';
 import { productivityTools } from './productivity-tools.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 export function runtime(config: Settings, store: CredentialStore, fetcher: Fetch = fetch) {
   const sessions = new SessionManager(store, config, session => refreshSession(session, fetcher));
   let identity: string | undefined;

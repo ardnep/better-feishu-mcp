@@ -2,13 +2,13 @@
 
 A local TypeScript MCP server for Feishu, using **your user identity** rather than a bot in your chats.
 
-**Local alpha · 0.2.0.** Public source under [AGPL-3.0-or-later](LICENSE). Feishu China only; no public npm package or remote hosting.
+**Local alpha · 0.3.0.** Public source under [AGPL-3.0-or-later](LICENSE). Feishu China only; no public npm package or remote hosting.
 
 ## What it does
 
 | Area | Capabilities |
 |---|---|
-| Messages | Search and read messages, threads and attachments; send/reply, recall your own messages, manage reactions and pins |
+| Messages | Search and read messages, threads and attachments; send/reply with text, Markdown or native rich text, recall your own messages, manage reactions and pins |
 | Documents | Read, create, edit and recycle Docs; add inline images and editable Mermaid flowchart boards |
 | Sheets | Read and write ranges, manage tabs, create and rename spreadsheets |
 | Drive & Wiki | Browse files, manage folders and Wiki nodes, upload/download, import/export |
@@ -80,6 +80,53 @@ Use an absolute Node executable path if your client cannot find Node 24. Reconne
 Set `BETTER_FEISHU_MCP_ENABLE_WRITES=1` in the server environment and reconnect. This enables mutations **and local downloads**, subject to granted scopes and resource access.
 
 Direct writes use the existing login without per-edit terminal approval. Use your MCP client's tool permissions for interactive review. Legacy prepare/approve/commit tools stay hidden unless `BETTER_FEISHU_MCP_ENABLE_LEGACY_APPROVALS=1` is also set.
+
+## Formatted messages
+
+Use `messages_send` or `messages_reply` with `content.type: "markdown"` to render
+headings, emphasis, lists, links and GFM tables as a **native Feishu rich-text
+post**, rather than plain text:
+
+```json
+{
+  "recipient": { "type": "open_id", "id": "ou_EXPLICIT_RECIPIENT" },
+  "uuid": "one-stable-uuid-for-this-exact-delivery",
+  "content": {
+    "type": "markdown",
+    "markdown": "## Setup\n\n**Please review:**\n\n- First step\n- Second step\n\n| Setting | Value |\n| --- | --- |\n| Port | 465 |"
+  }
+}
+```
+
+`locale` defaults to `en_us` (`zh_cn` is also supported); `title` is optional.
+The original Markdown is preserved in Feishu's native `md` node; some newer
+styles require a current Feishu client. Older message read APIs may return
+flattened/converted tags instead of the original Markdown.
+
+For explicit native formatting, use `content.type: "post"` and `paragraphs`,
+an array of rows containing typed nodes:
+
+```json
+{
+  "type": "post",
+  "paragraphs": [
+    [{ "tag": "text", "text": "Setup", "style": ["bold"] }],
+    [{ "tag": "a", "text": "Admin console", "href": "https://feishu.cn/admin" }]
+  ]
+}
+```
+
+Supported nodes: `text`, `a`, `md`, `hr`, `code_block` and `img` (an already
+uploaded `image_key`, never a URL). Supported styles: `bold`, `italic`,
+`underline`, `lineThrough`. Links must be HTTP(S) without embedded credentials.
+Block nodes must occupy their own row. Native rows are capped at100 with up
+to50 nodes per row; rich-text content is capped at30,000 serialized UTF-8 bytes.
+Only include mentions, links and content the user explicitly requested.
+
+Existing `text`, `image` and `file` inputs are unchanged. No additional scopes,
+new login or tenant-token fallback are introduced. After upgrading, run
+`npm ci --ignore-scripts && npm run build`, then reconnect **only this MCP server**
+to load the expanded tool schema; existing authorized user credentials are reused.
 
 ## Safety and limits
 
