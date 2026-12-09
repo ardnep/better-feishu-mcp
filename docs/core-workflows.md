@@ -41,7 +41,7 @@ login scopes and credential storage behavior were not changed.
 | Tasks | `tasks_create/update/delete`, member and task-list association tools | Narrow-scope create, summary/deadline change, completion, readback and reopening passed. Assignment, list association and deletion stay full-scope-gated and were not attempted. One labelled test task was left completed because deletion needs the deferred full scope. |
 | Task lists | `tasklists_create/update/delete/tasks/members_add/members_remove` | Create, rename, task listing and delete passed. Named-member changes remain fixture-only; no owner-transfer tool is exposed. |
 | Base | `base_update`, `base_views_create/update/delete` | Rename Base and create/rename/hide-fields/delete view passed. Disposable Base deleted. Advanced permission settings are not modified. |
-| Workplace attachments | XLSX/PPTX through `messages_read_attachment` | Worker tests cover shared/inline XLSX strings, formula text/cached values, PPTX text, DTD rejection and unsupported legacy XLS. Actual user Office attachments were not used as live fixtures. |
+| Workplace attachments | XLS/XLSX/PPTX through `messages_read_attachment` | Worker tests cover binary XLS (including an independent xlwt fixture), shared/inline XLSX strings, formula text/cached values, PPTX text and malformed-input rejection. Actual user Office attachments were not used as live fixtures. |
 | Group coordination | `chats_update`, `chats_members_add/delete` | Strict fixed-route fixtures cover metadata and explicitly named human users only. No live mutations: no newly created disposable group is available under the user-only architecture. Existing test chat was not renamed or given new members. |
 
 Existing Docs, Sheets, Wiki, comments and board functionality is preserved.
@@ -103,5 +103,13 @@ XLSX emits cell addresses and shared/inline strings or raw cached values;
 dates remain serial values. Worksheet and slide parts use numeric filename
 order, **not guaranteed workbook/presentation display order**. Formatting,
 hidden-state semantics, charts, images, animations, speaker notes and embedded
-objects are not reconstructed. Legacy XLS/PPT, encrypted files, OCR and
+objects are not reconstructed. Legacy PPT, encrypted files, OCR and
 audio/video transcription are unsupported. Text remains capped at 100000 chars.
+
+Binary XLS support (v0.3.1) uses pinned SheetJS CE 0.20.3 in the same bounded
+worker, accepting OLE/BIFF files only. It returns sheet names in workbook order,
+cell addresses, Unicode strings and raw cached values. Available formulas are
+shown, never calculated; stale/missing caches stay stale/missing. Dates remain
+serials. Macros/external links are not executed/fetched; hidden cells/sheets may
+be included, but layout/charts/images are not reconstructed. ZIP-selected XLS
+entries follow the existing ZIP limits. No live validation of a user's XLS yet.

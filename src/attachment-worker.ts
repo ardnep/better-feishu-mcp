@@ -7,7 +7,10 @@ import { extractOfficeText } from './office-text.js';
 
 try {
   const bytes = Buffer.from(workerData.bytes as Uint8Array);
-  if (workerData.format === 'xlsx' || workerData.format === 'pptx') {
+  if (workerData.format === 'xls') {
+    const { extractXlsText } = await import('./xls-text.js');
+    parentPort?.postMessage(extractXlsText(bytes));
+  } else if (workerData.format === 'xlsx' || workerData.format === 'pptx') {
     parentPort?.postMessage(extractOfficeText(bytes, workerData.format));
   } else if (workerData.format === 'zip') {
     parentPort?.postMessage({ text: '', truncated: false, ...readZip(bytes, workerData.archiveEntry as string | undefined) });

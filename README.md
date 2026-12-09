@@ -2,7 +2,12 @@
 
 A local TypeScript MCP server for Feishu, using **your user identity** rather than a bot in your chats.
 
-**Local alpha · 0.3.0.** Public source under [AGPL-3.0-or-later](LICENSE). Feishu China only; no public npm package or remote hosting.
+**Local alpha · 0.3.1.** Public source under [AGPL-3.0-or-later](LICENSE). Feishu China only; no public npm package or remote hosting.
+
+Legacy binary **`.xls` attachments** are now readable, including files selected
+inside ZIPs. Returns sheet names, cell addresses, text and raw cached values;
+formulas/macros are never executed. See [v0.3.1 notes](docs/releases/v0.3.1.md)
+for limitations and upgrade instructions.
 
 ## What it does
 

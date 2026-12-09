@@ -1,6 +1,6 @@
 {
   "name": "better-feishu-mcp",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Local, user-identity Feishu MCP for messaging, Docs, Sheets, Drive, Base, Wiki, calendars and tasks.",
   "type": "module",
@@ -29,6 +29,7 @@
     "fflate": "0.8.3",
     "mammoth": "1.13.0",
     "pdf-parse": "2.4.5",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zod": "4.6.7"
   },
   "devDependencies": {

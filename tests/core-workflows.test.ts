@@ -111,5 +111,5 @@ it('PPTX worker extracts slide text and rejects unsafe XML and unsupported binar
   expect((await extractAttachment(bytes, 'fixture.pptx')).text).toContain('Hello');
   const unsafe = Buffer.from(zipSync({ 'ppt/slides/slide1.xml': strToU8('<!DOCTYPE foo SYSTEM "https://evil.invalid"><a:p><a:t>foo</a:t></a:p>') }));
   await expect(extractAttachment(unsafe, 'fixture.pptx')).rejects.toMatchObject({ kind: 'ATTACHMENT_PARSE_FAILED' });
-  await expect(extractAttachment(Buffer.from('binary'), 'fixture.xls')).rejects.toMatchObject({ kind: 'UNSUPPORTED_ATTACHMENT' });
+  await expect(extractAttachment(Buffer.from('binary'), 'fixture.xls')).rejects.toMatchObject({ kind: 'ATTACHMENT_PARSE_FAILED' });
 });

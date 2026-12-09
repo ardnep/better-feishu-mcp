@@ -2,6 +2,21 @@
 
 Status: **live API validation passed for the tested workflows/app/user/tenant**, not every tool. The original API proof below was followed by a built local MCP and real stdio-client validation. This is a local alpha, not a production-readiness claim.
 
+## Legacy XLS support — v0.3.1, 2026-12-09
+
+Binary XLS extraction is fixture-validated, not yet live-tested against the
+reported Feishu attachment. Coverage includes independently generated xlwt
+BIFF8/OLE data (Unicode, two sheets, raw date serials, booleans, numbers and a
+formula with no cached result), BIFF2/5/8, ZIP entry reads, message-resource
+binding, truncation, cancellation, encrypted-stream rejection and malformed or
+disguised non-binary content. Node 24 build and the full test suite pass, along
+with five auth-harness checks and credential-free real-stdio smoke.
+
+SheetJS CE 0.20.3 is pinned to the official CDN tarball with lockfile integrity,
+not the outdated npm registry release. Dependency audit reports a pre-existing
+dev-only `cross-spawn` Windows command-injection advisory through the MCP test
+client; no unrelated dependency updates are included in this release.
+
 ## Core workflow expansion — 2026-11-20
 
 Added 39 tools (145 total with writes enabled), retaining user-only identity and
