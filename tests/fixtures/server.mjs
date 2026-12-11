@@ -18,6 +18,11 @@ const fetcher = async (url, init) => {
     'notes/readme.txt': strToU8('Untrusted ZIP content'),
     'image.png': Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'),
   }));
+  if (path.endsWith('/descendant')) {
+    const body = JSON.parse(init.body);
+    return new Response(JSON.stringify({ code: 0, data: { document_revision_id: 2,
+      block_id_relations: body.descendants.map((b, i) => ({ temporary_block_id: b.block_id, block_id: 'fixtureNested' + i })) } }));
+  }
   if (path.endsWith('/children')) {
     const body = JSON.parse(init.body);
     return new Response(JSON.stringify({ code: 0, data: { document_revision_id: 2,

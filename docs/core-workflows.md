@@ -113,3 +113,19 @@ shown, never calculated; stale/missing caches stay stale/missing. Dates remain
 serials. Macros/external links are not executed/fetched; hidden cells/sheets may
 be included, but layout/charts/images are not reconstructed. ZIP-selected XLS
 entries follow the existing ZIP limits. No live validation of a user's XLS yet.
+
+## Native table / section editing
+
+Docx create/append accepts native editable tables with bold header rows, bounded
+column widths/alignment and HTTP(S) cell links. `documents_update` also supports
+`replace_blocks`: exact, ordered, contiguous top-level IDs are replaced inside
+the same document, preserving unrelated block IDs. Read current blocks/revision
+first. The full `docx:document` scope is required before any replacement write;
+the narrower write-only grant still supports table creation/append.
+
+The replacement inserts first and deletes last, with revision/root-order checks
+between them. It is not atomic. On `PARTIAL_WRITE`, inspect known inserted and
+original IDs before deciding recovery; never blindly replay. No automatic
+rollback, generic authenticated API escape hatch, GUI automation, token fallback
+or additional default scopes are introduced. Unit/stdio tests are not proof of
+live provider permission or shared-edit behavior.

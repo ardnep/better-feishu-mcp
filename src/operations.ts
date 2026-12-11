@@ -14,6 +14,10 @@ export const mutationSchema = z.discriminatedUnion('type', [
     change: z.discriminatedUnion('type', [
       z.object({ type: z.literal('append'), content: contentSchema }).strict(),
       z.object({ type: z.literal('replace_text'), blockId: idSchema, text: z.string().min(1).max(10_000) }).strict(),
+      z.object({ type: z.literal('replace_blocks'),
+        blockIds: z.array(idSchema).min(1).max(50).refine(ids => new Set(ids).size === ids.length, 'Block IDs must be unique.'),
+        content: contentSchema.refine(blocks => !blocks.some(block => block.type === 'image'), 'Section replacement supports text and tables, not images.'),
+      }).strict(),
     ]) }).strict(),
   z.object({ type: z.literal('delete'), documentId: docSchema, revision: z.number().int().positive() }).strict(),
 ]);
@@ -33,9 +37,13 @@ function checkScopes(session: Session, payload: Mutation) {
   ]);
   else requireScopes(session.scopes, [['docx:document:readonly', 'docx:document'], payload.type === 'update'
     ? ['docx:document:write_only', 'docx:document'] : ['space:document:delete', 'drive:drive']]);
+  // The documented block-deletion endpoint requires the full document grant.
+  // Check before insertion so a narrow write-only login cannot leave a duplicate section.
+  if (payload.type === 'update' && payload.change.type === 'replace_blocks') requireScopes(session.scopes, ['docx:document']);
   if (hasImages(content(payload))) requireScopes(session.scopes, MEDIA_UPLOAD_SCOPES);
 }
-function content(payload: Mutation) { return payload.type === 'create' ? payload.content : payload.type === 'update' && payload.change.type === 'append' ? payload.change.content : undefined; }
+function content(payload: Mutation) { return payload.type === 'create' ? payload.content
+  : payload.type === 'update' && payload.change.type !== 'replace_text' ? payload.change.content : undefined; }
 export class Operations {
   constructor(private readonly config: Settings, private readonly sessions: SessionManager, private readonly documents: Documents) {}
   private root() { return join(this.config.stateDir, this.config.profile, 'operations'); }

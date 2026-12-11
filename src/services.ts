@@ -1,29 +1,23 @@
 import { z } from 'zod';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AppError, documentReadSchema, idSchema } from './core.js';
 import { FeishuHttp } from './http.js';
 import { enrichMessage, extractAttachment, imageMime } from './attachments.js';
-import { hasImages, imageBlockSchema, type LoadedImages } from './document-images.js';
+import { hasImages, type LoadedImages } from './document-images.js';
 import { resolveWiki } from './wiki.js';
+import { type Content, toBlocks, toDescendants } from './document-content.js';
+export { contentSchema, type Content, toBlocks } from './document-content.js';
 
 const page = z.object({ items: z.array(z.record(z.string(), z.unknown())).default([]), has_more: z.boolean().default(false), page_token: z.string().optional() });
 const metadata = z.object({ document: z.object({ document_id: idSchema, title: z.string(), revision_id: z.number().int() }) });
 const raw = z.object({ content: z.string() });
-export const contentSchema = z.array(z.union([z.object({
-  type: z.enum(['paragraph', 'heading', 'bullet', 'ordered', 'quote', 'code']),
-  text: z.string().min(1).max(10_000), level: z.number().int().min(1).max(6).optional(),
-}).strict(), imageBlockSchema])).min(1).max(50)
-  .refine(blocks => blocks.reduce((n, b) => n + (b.type === 'image' ? b.caption?.length ?? 0 : b.text.length), 0) <= 32_000, 'Total content limit is 32000 characters.')
-  .refine(blocks => blocks.filter(b => b.type === 'image').length <= 10, 'At most ten images are allowed.');
-export type Content = z.infer<typeof contentSchema>;
-export function toBlocks(content: Content) {
-  return content.map(block => {
-    if (block.type === 'image') return { block_type: 27, image: {} };
-    const type = block.type === 'heading' ? 2 + (block.level ?? 1) : ({ paragraph: 2, bullet: 12, ordered: 13, code: 14, quote: 15 } as const)[block.type];
-    const field = block.type === 'paragraph' ? 'text' : block.type === 'heading' ? `heading${block.level ?? 1}` : block.type;
-    return { block_type: type, [field]: { elements: [{ text_run: { content: block.text } }] } };
-  });
-}
+export type DocumentChange = { type: 'append'; content: Content } | { type: 'replace_text'; blockId: string; text: string }
+  | { type: 'replace_blocks'; blockIds: string[]; content: Content };
+const inserted = z.object({ document_revision_id: z.number().int().positive(),
+  block_id_relations: z.array(z.object({ temporary_block_id: idSchema, block_id: idSchema })).min(1).max(1000) });
+const rootBlock = z.object({ block: z.object({ block_id: idSchema, block_type: z.literal(1),
+  children: z.array(idSchema).max(5000).default([]) }) });
+const edited = z.object({ document_revision_id: z.number().int().positive() });
 export class Cursors {
   private readonly items = new Map<string, { binding: string; provider: string; expires: number }>();
   put(binding: unknown, provider?: string): string | undefined {
@@ -138,6 +132,7 @@ export class Documents {
   }
   private async append(id: string, content: Content, revision: number, signal?: AbortSignal, images?: LoadedImages) {
     this.checkImages(content, images);
+    if (content.some(block => block.type === 'table')) return this.insertStructured(id, content, revision, -1, signal);
     const data = await this.api.request('POST', `/docx/v1/documents/${id}/blocks/${id}/children?document_revision_id=${revision}`,
       z.record(z.string(), z.unknown()), { body: { children: toBlocks(content), index: -1 }, scopes: [['docx:document:write_only', 'docx:document']], signal });
     if (!hasImages(content)) return;
@@ -178,10 +173,77 @@ export class Documents {
       });
     }
   }
-  async update(id: string, revision: number, change: { type: 'append'; content: Content } | { type: 'replace_text'; blockId: string; text: string }, signal?: AbortSignal, images?: LoadedImages) {
+  private async insertStructured(id: string, content: Content, revision: number, index: number, signal?: AbortSignal) {
+    const body = { ...toDescendants(content), index };
+    const clientToken = randomUUID();
+    let insertedBlockIds: string[] = [];
+    try {
+      const data = await this.api.request('POST', `/docx/v1/documents/${id}/blocks/${id}/descendant?document_revision_id=${revision}&client_token=${clientToken}`,
+        inserted, { body, scopes: [['docx:document:write_only', 'docx:document']], signal });
+      const mapping = new Map(data.block_id_relations.map(pair => [pair.temporary_block_id, pair.block_id]));
+      insertedBlockIds = body.children_id.flatMap(temp => mapping.has(temp) ? [mapping.get(temp)!] : []);
+      if (data.document_revision_id <= revision || mapping.size !== body.descendants.length
+          || data.block_id_relations.length !== mapping.size || new Set(mapping.values()).size !== mapping.size
+          || body.descendants.some(block => !mapping.has(String(block.block_id)))) {
+        throw new AppError('INVALID_RESPONSE', 'Provider did not return an exact created-block mapping and newer revision.');
+      }
+      return { revision: data.document_revision_id, insertedBlockIds };
+    } catch (error) {
+      throw new AppError('PARTIAL_WRITE', 'Insertion may have created blocks. Inspect this document before recovery; do not replay the operation.', {
+        documentId: id, stage: 'insert', clientToken, insertedBlockIds,
+        causeKind: signal?.aborted ? 'CANCELLED' : error instanceof AppError ? error.kind : 'INVALID_RESPONSE',
+      });
+    }
+  }
+  private async rootChildren(id: string, revision: number, signal?: AbortSignal) {
+    const data = await this.api.request('GET', `/docx/v1/documents/${id}/blocks/${id}?document_revision_id=${revision}`,
+      rootBlock, { scopes: [['docx:document:readonly', 'docx:document']], signal });
+    if (data.block.block_id !== id || new Set(data.block.children).size !== data.block.children.length) {
+      throw new AppError('INVALID_RESPONSE', 'Provider did not return this document root with unique child IDs.');
+    }
+    return data.block.children;
+  }
+  private async replaceBlocks(id: string, revision: number, change: Extract<DocumentChange, { type: 'replace_blocks' }>, signal?: AbortSignal) {
+    const original = await this.rootChildren(id, revision, signal);
+    const start = original.indexOf(change.blockIds[0]!);
+    if (start < 0 || change.blockIds.some((blockId, offset) => original[start + offset] !== blockId)) {
+      throw new AppError('CONFLICT', 'Replacement must name an exact, contiguous, ordered sequence of current top-level block IDs.');
+    }
+    if ((await this.metadata(id, signal)).revision_id !== revision) throw new AppError('CONFLICT', 'Document changed before insertion.');
+    // Insert before deleting. A failed/uncertain insert cannot destroy the old section.
+    const created = await this.insertStructured(id, change.content, revision, start, signal);
+    let stage = 'verify';
+    const deleteClientToken = randomUUID();
+    try {
+      if ((await this.metadata(id, signal)).revision_id !== created.revision) throw new AppError('CONFLICT', 'Document changed after insertion; original blocks were retained.');
+      const current = await this.rootChildren(id, created.revision, signal);
+      const expected = [...original.slice(0, start), ...created.insertedBlockIds, ...original.slice(start)];
+      if (JSON.stringify(current) !== JSON.stringify(expected)) throw new AppError('CONFLICT', 'Root block ordering changed; original blocks were retained.');
+      const deleteStart = start + created.insertedBlockIds.length;
+      if ((await this.metadata(id, signal)).revision_id !== created.revision) throw new AppError('CONFLICT', 'Document changed before deletion; original blocks were retained.');
+      stage = 'delete';
+      const deleted = await this.api.request('DELETE', `/docx/v1/documents/${id}/blocks/${id}/children/batch_delete?document_revision_id=${created.revision}&client_token=${deleteClientToken}`,
+        edited, { body: { start_index: deleteStart, end_index: deleteStart + change.blockIds.length }, scopes: ['docx:document'], signal });
+      if (deleted.document_revision_id <= created.revision) throw new AppError('INVALID_RESPONSE', 'Deletion did not return a newer revision.');
+      return { documentId: id, changed: true, documentRevision: deleted.document_revision_id,
+        insertedBlockIds: created.insertedBlockIds, removedBlockIds: change.blockIds,
+        note: 'Section replaced in the same document. Multi-call replacement is not atomic; inspect blocks to verify the result.' };
+    } catch (error) {
+      throw new AppError('PARTIAL_WRITE', 'New blocks were inserted; old blocks may remain. Inspect the document before recovery; no retry or rollback was attempted.', {
+        documentId: id, stage, insertedBlockIds: created.insertedBlockIds, originalBlockIds: change.blockIds,
+        documentRevision: created.revision, deleteClientToken,
+        causeKind: signal?.aborted ? 'CANCELLED' : error instanceof AppError ? error.kind : 'INVALID_RESPONSE',
+      });
+    }
+  }
+  async update(id: string, revision: number, change: DocumentChange, signal?: AbortSignal, images?: LoadedImages) {
     const document = await this.metadata(id, signal);
     if (document.revision_id !== revision) throw new AppError('CONFLICT', 'Document changed after preparation. Read it again and prepare a new operation.');
-    if (change.type === 'append') await this.append(id, change.content, revision, signal, images);
+    if (change.type === 'replace_blocks') return this.replaceBlocks(id, revision, change, signal);
+    if (change.type === 'append') {
+      const created = await this.append(id, change.content, revision, signal, images);
+      if (created) return { documentId: id, changed: true, documentRevision: created.revision, insertedBlockIds: created.insertedBlockIds };
+    }
     else await this.api.request('PATCH', `/docx/v1/documents/${id}/blocks/batch_update?document_revision_id=${revision}`,
       z.record(z.string(), z.unknown()), { scopes: [['docx:document:write_only', 'docx:document']], signal,
         body: { requests: [{ block_id: change.blockId, update_text_elements: { elements: [{ text_run: { content: change.text } }] } }] } });
