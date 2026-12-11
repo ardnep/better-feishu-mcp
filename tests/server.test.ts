@@ -28,6 +28,30 @@ function output(response: Awaited<ReturnType<Client['callTool']>>) {
   if (!text || text.type !== 'text') throw new Error('Missing text response');
   return JSON.parse(text.text);
 }
+it('discovers strict native-table/replacement schemas and appends a real stdio table', async () => {
+  const f = await connection(true);
+  try {
+    const tools = (await f.client.listTools()).tools;
+    const update = tools.find(tool => tool.name === 'documents_update')!;
+    const schema = JSON.stringify(update.inputSchema);
+    expect(schema).toContain('replace_blocks');
+    expect(schema).toContain('columnWidths');
+    expect(schema).toContain('columnAlignments');
+    expect(update.annotations?.destructiveHint).toBe(true);
+    const response = await f.client.callTool({ name: 'documents_update', arguments: {
+      documentId: 'fixtureDoc', revision: 1, change: { type: 'append',
+        content: [{ type: 'table', rows: [['Service', 'Count'], ['Example', '2']], columnAlignments: ['left', 'right'] }] },
+    } });
+    expect(response.isError).not.toBe(true);
+    expect(output(response)).toMatchObject({ documentId: 'fixtureDoc', documentRevision: 2, insertedBlockIds: ['fixtureNested0'] });
+    const denied = await f.client.callTool({ name: 'documents_update', arguments: {
+      documentId: 'fixtureDoc', revision: 1, change: { type: 'replace_blocks', blockIds: ['old'],
+        content: [{ type: 'paragraph', text: 'Replacement' }] },
+    } });
+    expect(denied.isError).toBe(true);
+    expect(output(denied)).toMatchObject({ error: { kind: 'MISSING_SCOPE', required: ['docx:document'] } });
+  } finally { await f.close(); }
+});
 it('distinguishes stored expired credentials from renewable access without attempting a refresh or exposing secrets', async () => {
   const env = await setup(false);
   const store = new MemoryStore();

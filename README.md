@@ -14,7 +14,7 @@ for limitations and upgrade instructions.
 | Area | Capabilities |
 |---|---|
 | Messages | Search and read messages, threads and attachments; send/reply with text, Markdown or native rich text, recall your own messages, manage reactions and pins |
-| Documents | Read, create, edit and recycle Docs; add inline images and editable Mermaid flowchart boards |
+| Documents | Read, create, edit and recycle Docs; native tables and targeted in-place section replacement; inline images and Mermaid boards |
 | Sheets | Read and write ranges, manage tabs, create and rename spreadsheets |
 | Drive & Wiki | Browse files, manage folders and Wiki nodes, upload/download, import/export |
 | Base | Manage tables, fields, records and views |
@@ -132,6 +132,73 @@ Existing `text`, `image` and `file` inputs are unchanged. No additional scopes,
 new login or tenant-token fallback are introduced. After upgrading, run
 `npm ci --ignore-scripts && npm run build`, then reconnect **only this MCP server**
 to load the expanded tool schema; existing authorized user credentials are reused.
+
+## Native document tables and section edits
+
+`documents_create` and `documents_update` accept a `table` content block.
+Rows must be rectangular; cells can be strings (including empty strings) or
+objects with `text`, optional `bold`, `align` and an HTTP(S) `link`.
+Tables have bold header rows by default. `headerRow: false` disables that;
+`columnWidths` (pixels, minimum 50) and `columnAlignments` have one entry per column.
+
+```json
+{
+  "type": "table",
+  "rows": [
+    ["Service", "Count"],
+    [{"text": "Example service", "link": "https://example.com/service"}, "2"]
+  ],
+  "columnWidths": [320, 120],
+  "columnAlignments": ["left", "right"]
+}
+```
+
+Tables are **native editable Docx blocks**, not screenshots or Markdown text.
+Limits: 50 top-level content blocks, 200 cells/table, 1000 generated descendant
+blocks and 32000 text/link characters per operation. Insert tables and local
+images separately. The existing image path and byte checks are unchanged.
+
+To replace a section **without creating another document**, first read
+`documents_blocks` for the current revision and exact top-level block IDs:
+
+```json
+{
+  "documentId": "EXPLICIT_DOCUMENT_ID",
+  "revision": 12,
+  "change": {
+    "type": "replace_blocks",
+    "blockIds": ["EXACT_FIRST_BLOCK_ID", "EXACT_NEXT_BLOCK_ID"],
+    "content": [
+      {"type": "heading", "level": 2, "text": "Updated services"},
+      {"type": "table", "rows": [["Service", "Count"], ["Example", "2"]]}
+    ]
+  }
+}
+```
+
+Only a contiguous, ordered range of root-level blocks can be replaced. Include
+the heading only if it should also be replaced; nested blocks are not selected
+implicitly. Other root blocks retain their IDs. Section replacement supports
+text and tables, not images.
+
+**Permission difference:** table creation uses the existing document write
+grant; `replace_blocks` requires **`docx:document`**, because the documented
+block-deletion endpoint requires that full grant. The MCP checks this **before
+insertion**. Default login scopes are not broadened. If reauthorization is
+needed, explicitly request `--scope docx:document` and preserve all previously
+authorized optional flags/scopes; app approval and user consent remain separate.
+
+Replacement inserts new content first, rechecks revision and root ordering,
+then deletes only the specified old blocks. This is **not an atomic transaction**
+or a guarantee against every shared-edit race. `PARTIAL_WRITE` reports the
+stage, known inserted/original IDs, revision and request tokens for inspection.
+Do not retry or roll back automatically after an uncertain response. Read the
+document and reconcile it first. After rebuilding, reconnect only this MCP to
+load the schema; no GUI automation or tenant-token fallback is used.
+
+API references: [nested blocks](https://open.feishu.cn/document/docs/docs/document-block/create-2),
+[table properties](https://open.feishu.cn/document/docs/docs/data-structure/block),
+[block deletion](https://open.feishu.cn/document/server-docs/docs/docs/docx-v1/document-block/batch_delete).
 
 ## Safety and limits
 
